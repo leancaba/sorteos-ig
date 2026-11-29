@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AccountMenu, ConnectButton, type PublicAccount } from "@/components/account";
 import { ChipsInput, Stepper, Switch } from "@/components/controls";
 import { applyRules, cleanUser, drawWinners, parseManual, parseShortcode } from "@/lib/rules";
 import { REASON_LABEL, type DrawResult, type IgComment, type PostInfo, type Rules } from "@/lib/types";
@@ -23,6 +24,14 @@ const fmt = (n: number) => n.toLocaleString("es-AR");
 const profileUrl = (u: string) => `https://www.instagram.com/${encodeURIComponent(u)}/`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+type SessionInfo = {
+  oauth: boolean;
+  envToken: boolean;
+  redirectUri: string;
+  accounts: PublicAccount[];
+  active: string | null;
+};
+
 async function getJson(url: string, tries = 4): Promise<any> {
   for (let i = 0; ; i++) {
     const res = await fetch(url, { cache: "no-store" });
@@ -35,7 +44,9 @@ async function getJson(url: string, tries = 4): Promise<any> {
 }
 
 export default function Home() {
-  const [configured, setConfigured] = useState<boolean | null>(null);
+  const [sess, setSess] = useState<SessionInfo | null>(null);
+  const [notice, setNotice] = useState("");
+  const [copiedUri, setCopiedUri] = useState(false);
   const [mode, setMode] = useState<"ig" | "manual">("ig");
   const [url, setUrl] = useState("");
   const [manual, setManual] = useState("");
@@ -57,10 +68,15 @@ export default function Home() {
   const [query, setQuery] = useState("");
 
   useEffect(() => {
-    fetch("/api/status")
+    fetch("/api/session", { cache: "no-store" })
       .then((r) => r.json())
-      .then((d) => setConfigured(Boolean(d.configured)))
-      .catch(() => setConfigured(false));
+      .then((d) => setSess(d))
+      .catch(() => setSess({ oauth: false, envToken: false, redirectUri: "", accounts: [], active: null }));
+
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get("authError")) setError(sp.get("authError") || "");
+    if (sp.get("connected")) setNotice(`Cuenta @${sp.get("connected")} conectada.`);
+    if (sp.has("authError") || sp.has("connected")) window.history.replaceState(null, "", "/");
     try {
       setHistory(JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"));
     } catch {}
@@ -69,6 +85,30 @@ export default function Home() {
   const filtered = useMemo(() => applyRules(comments, rules), [comments, rules]);
   const hasReplies = useMemo(() => comments.some((c) => c.isReply), [comments]);
   const totalWanted = 1 + rules.alternates;
+
+  /* ---------- cuentas ---------- */
+
+  async function sessionAction(action: "switch" | "logout", id: string) {
+    const r = await fetch("/api/session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, id }),
+    });
+    const d = await r.json();
+    if (r.ok) {
+      setSess((s) => (s ? { ...s, accounts: d.accounts, active: d.active } : s));
+      setError("");
+      setNotice("");
+      if (action === "switch") {
+        setPost(null);
+        setComments([]);
+        setResult(null);
+      }
+    }
+  }
+
+  const activeAcc = sess?.accounts.find((a) => a.id === sess.active);
+  const canLoadIg = Boolean(activeAcc || sess?.envToken);
 
   /* ---------- carga ---------- */
 
@@ -225,6 +265,15 @@ export default function Home() {
           </div>
           Sorteos IG
         </div>
+        {sess && (
+          <AccountMenu
+            accounts={sess.accounts}
+            active={sess.active}
+            canConnect={sess.oauth}
+            onSwitch={(id) => sessionAction("switch", id)}
+            onLogout={(id) => sessionAction("logout", id)}
+          />
+        )}
       </header>
 
       <section className="hero">
@@ -248,14 +297,40 @@ export default function Home() {
           </div>
         </div>
 
-        {mode === "ig" ? (
-          <>
-            {configured === false && (
-              <div className="notice">
-                La conexión con Instagram todavía no está configurada en el servidor (faltan las variables{" "}
-                <code>IG_ACCESS_TOKEN</code> / <code>IG_USER_ID</code>). Mirá el README. Mientras tanto podés usar “Pegar comentarios”.
+        {mode === "ig" && sess && !canLoadIg ? (
+          sess.oauth ? (
+            <div className="connect">
+              <h3>Conectá tu cuenta de Instagram</h3>
+              <p>Iniciás sesión en la pantalla oficial de Instagram y listo. La cuenta tiene que ser profesional (Empresa o Creador).</p>
+              <ConnectButton />
+            </div>
+          ) : (
+            <div className="setup">
+              <div className="rule-label">Falta configurar el login con Instagram</div>
+              <ol>
+                <li>
+                  En Vercel → Settings → Environment Variables cargá <code>IG_APP_ID</code> y <code>IG_APP_SECRET</code> (los de “Instagram” en tu app de Meta) y hacé Redeploy.
+                </li>
+                <li>En tu app de Meta, en “Configurar el inicio de sesión de Instagram”, pegá esta URL de redireccionamiento:</li>
+              </ol>
+              <div className="copy-row">
+                <code>{sess.redirectUri}</code>
+                <button
+                  className="btn btn-sm"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(sess.redirectUri);
+                    setCopiedUri(true);
+                    setTimeout(() => setCopiedUri(false), 1500);
+                  }}
+                >
+                  {copiedUri ? "¡Copiada!" : "Copiar"}
+                </button>
               </div>
-            )}
+              <p className="hint">Mientras tanto podés usar “Pegar comentarios”.</p>
+            </div>
+          )
+        ) : mode === "ig" ? (
+          <>
             <form
               className="row"
               onSubmit={(e) => {
@@ -280,7 +355,11 @@ export default function Home() {
                 </button>
               )}
             </form>
-            <p className="hint">Funciona con publicaciones y reels de la cuenta conectada.</p>
+            <p className="hint">
+              {activeAcc
+                ? `Publicaciones y reels de @${activeAcc.username}. Para otra cuenta, cambiala arriba a la derecha.`
+                : "Funciona con publicaciones y reels de la cuenta conectada."}
+            </p>
           </>
         ) : (
           <>
@@ -301,6 +380,7 @@ export default function Home() {
           </>
         )}
 
+        {notice && !error && <div className="success">{notice}</div>}
         {error && <div className="error">{error}</div>}
 
         {post && (

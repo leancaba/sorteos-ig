@@ -1,11 +1,11 @@
-import { NextResponse } from "next/server";
-import { getCommentsPage, IgError } from "@/lib/instagram";
+import { NextResponse, type NextRequest } from "next/server";
+import { getCommentsPage, getCreds, IgError } from "@/lib/instagram";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-export async function GET(req: Request) {
-  const sp = new URL(req.url).searchParams;
+export async function GET(req: NextRequest) {
+  const sp = req.nextUrl.searchParams;
   const mediaId = sp.get("mediaId");
   const after = sp.get("after") || undefined;
   const replies = sp.get("replies") !== "0";
@@ -14,7 +14,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "ID de publicación inválido." }, { status: 400 });
   }
   try {
-    const page = await getCommentsPage(mediaId, after, replies);
+    const page = await getCommentsPage(getCreds(req), mediaId, after, replies);
     return NextResponse.json(page);
   } catch (e) {
     const err = e as IgError;

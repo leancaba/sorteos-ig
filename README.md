@@ -13,6 +13,7 @@ App web para sortear entre los comentarios de una publicación o reel de Instagr
 - Incluir o no las respuestas a comentarios
 - Lista de participantes válidos y excluidos (con el motivo) + exportar a CSV
 - Copiar el resultado y ver el historial de sorteos (se guarda en el navegador)
+- Botón **"Conectar con Instagram"** con varias cuentas
 - Modo **"Pegar comentarios"**, que funciona sin conectar Instagram
 
 Stack: Next.js 15 (App Router) + TypeScript. No usa base de datos.
@@ -42,37 +43,44 @@ npm run dev
 
 ---
 
-## 2. Conectar Instagram (API oficial de Meta)
+## 2. Conectar Instagram (botón "Conectar con Instagram")
 
-La API oficial **solo permite leer los comentarios de publicaciones de tu propia cuenta**. La cuenta tiene que ser **Empresa o Creador**. Para posts de otras cuentas, usá el modo "Pegar comentarios".
+La web trae un botón para iniciar sesión con la **pantalla oficial de Instagram**. El acceso se renueva solo y no hay que copiar tokens. Podés conectar hasta 5 cuentas y cambiar entre ellas desde el menú de arriba a la derecha.
 
-### Opción A: Instagram API with Instagram Login (la más simple)
+Requisitos:
+- La cuenta de Instagram tiene que ser **profesional** (Empresa o Creador).
+- Solo se pueden leer comentarios de **publicaciones de la cuenta conectada**. Para otras publicaciones, usá "Pegar comentarios".
 
-1. Entrá a https://developers.facebook.com, creá una app de tipo **Business** y agregá el producto **Instagram → API setup with Instagram login**.
-2. En **Generate access tokens**, agregá tu cuenta de Instagram y generá el token. Necesita los permisos `instagram_business_basic` e `instagram_business_manage_comments`.
-3. En Vercel, cargá estas variables:
+### Configuración (una sola vez)
 
-```
-IG_ACCESS_TOKEN=<el token>
-IG_GRAPH_HOST=graph.instagram.com
-```
+1. En **developers.facebook.com → Mis aplicaciones → tu app → Casos de uso**, agregá o personalizá el de **Instagram** ("Administrar mensajes y contenido en Instagram").
+2. En **Permisos**, activá `instagram_business_basic` e `instagram_business_manage_comments`.
+3. Entrá a **Configuración de la API con el inicio de sesión de Instagram**:
+   - Copiá el **ID de la app de Instagram** y la **Clave secreta de la app de Instagram**. Son distintos de los de Facebook.
+   - En **"Configurar el inicio de sesión para empresas"**, pegá esta **URL de redireccionamiento** y guardá:
+     ```
+     https://TU-DOMINIO.vercel.app/api/auth/callback
+     ```
+     La web te muestra la URL exacta para copiar mientras falte configurarla.
+4. En **Vercel → Settings → Environment Variables**, cargá estas dos variables y hacé **Redeploy**:
+   ```
+   IG_APP_ID=<ID de la app de Instagram>
+   IG_APP_SECRET=<clave secreta de la app de Instagram>
+   ```
+5. Mientras la app de Meta esté en **modo desarrollo**, solo pueden conectarse las cuentas que tengan un rol en la app:
+   - Andá a **Roles de la app → Evaluadores de Instagram** y agregá cada cuenta.
+   - Aceptá la invitación desde instagram.com → **Configuración → Apps y sitios web → Invitaciones de evaluador**.
 
-`IG_USER_ID` puede quedar vacío; en ese caso se usa `me`.
+Listo: tocás **Conectar con Instagram**, iniciás sesión y ya podés cargar publicaciones.
 
-### Opción B: Instagram conectado a una Página de Facebook
+### Cómo funciona por dentro
 
-1. Creá una app de tipo Business en developers.facebook.com.
-2. En el **Graph API Explorer**, generá un token de usuario con estos permisos: `instagram_basic`, `instagram_manage_comments`, `pages_show_list` y `pages_read_engagement`.
-3. Pasalo a token de larga duración (60 días) con el **Access Token Debugger → Extend**. Si querés uno que no venza, usá un **System User** desde el Business Manager.
-4. Buscá el ID de la cuenta de Instagram con `GET /me/accounts?fields=instagram_business_account`.
-5. En Vercel, cargá estas variables:
+- El token de cada cuenta se guarda **cifrado** en una cookie de tu navegador. Nadie más que vos lo puede usar, ni siquiera otra persona que entre a la web.
+- Cada vez que abrís la web, los tokens con más de 7 días se renuevan solos por otros 60.
 
-```
-IG_ACCESS_TOKEN=<el token>
-IG_USER_ID=<id numérico de la cuenta de IG>
-```
+### Alternativa sin botón (token fijo)
 
-> Los tokens de larga duración vencen a los 60 días. Cuando la app muestre "El token venció", generá uno nuevo y actualizalo en **Vercel → Settings → Environment Variables**. Después hacé un redeploy.
+Si preferís no usar el botón, podés cargar un token fijo en `IG_ACCESS_TOKEN`. También necesitás `IG_GRAPH_HOST` y, en algunos casos, `IG_USER_ID`. En ese caso la web usa siempre esa cuenta, aunque nadie haya iniciado sesión. Mirá `.env.example`.
 
 ---
 
@@ -90,8 +98,12 @@ Si desactivás "Filtrar usuarios duplicados", cada comentario válido es una cha
 app/page.tsx              interfaz
 app/api/media/route.ts    busca la publicación a partir del link
 app/api/comments/route.ts trae una página de comentarios (el navegador pide todas)
-app/api/status/route.ts   indica si Instagram está configurado
+app/api/auth/*            login con Instagram (inicio y retorno)
+app/api/session/route.ts  cuentas conectadas, cambio de cuenta, salir, renovación de tokens
 lib/instagram.ts          llamadas a la API de Meta (solo en el servidor, el token no se expone)
+lib/igauth.ts             login con Instagram y renovación de tokens
+lib/session.ts            cookie cifrada con las cuentas conectadas
+components/account.tsx    botón de conexión y menú de cuentas
 lib/rules.ts              filtros, sorteo y parseo de links y del modo manual
 components/controls.tsx   switch, contador y campo de etiquetas
 ```

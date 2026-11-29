@@ -1,9 +1,9 @@
 // Solo se usa desde las rutas /api (servidor): el token nunca llega al navegador.
+import type { NextRequest } from "next/server";
+import { activeAccount, readSession } from "./session";
 import type { IgComment, PostInfo } from "./types";
 
-const HOST = (process.env.IG_GRAPH_HOST || "graph.facebook.com").replace(/^https?:\/\//, "");
 const VERSION = process.env.IG_API_VERSION || "v23.0";
-const BASE = `https://${HOST}/${VERSION}`;
 const MAX_MEDIA_PAGES = 60; // 60 x 100 = hasta 6000 publicaciones recorridas
 
 export class IgError extends Error {
@@ -14,30 +14,39 @@ export class IgError extends Error {
   }
 }
 
-function config() {
-  const token = process.env.IG_ACCESS_TOKEN;
-  const userId = process.env.IG_USER_ID || (HOST.includes("graph.instagram.com") ? "me" : "");
-  if (!token) throw new IgError("Falta configurar IG_ACCESS_TOKEN en las variables de entorno.", 500);
-  if (!userId) throw new IgError("Falta configurar IG_USER_ID en las variables de entorno.", 500);
-  return { token, userId };
+export type Creds = { token: string; base: string; userId: string; username?: string };
+
+/** Cuenta conectada con el botón (cookie) o, si no hay, el token fijo de las variables de entorno */
+export function getCreds(req: NextRequest): Creds {
+  const acc = activeAccount(readSession(req));
+  if (acc) {
+    return { token: acc.token, base: `https://graph.instagram.com/${VERSION}`, userId: "me", username: acc.username };
+  }
+  if (process.env.IG_ACCESS_TOKEN) {
+    const host = (process.env.IG_GRAPH_HOST || "graph.facebook.com").replace(/^https?:\/\//, "");
+    const userId = process.env.IG_USER_ID || (host.includes("graph.instagram.com") ? "me" : "");
+    if (!userId) throw new IgError("Falta configurar IG_USER_ID en las variables de entorno.", 500);
+    return { token: process.env.IG_ACCESS_TOKEN, base: `https://${host}/${VERSION}`, userId };
+  }
+  throw new IgError("Conectá una cuenta de Instagram para cargar comentarios.", 401);
 }
 
-export function isConfigured() {
-  return Boolean(
-    process.env.IG_ACCESS_TOKEN &&
-      (process.env.IG_USER_ID || HOST.includes("graph.instagram.com"))
-  );
-}
-
-async function igGet(path: string, params: Record<string, string>) {
-  const { token } = config();
-  const qs = new URLSearchParams({ ...params, access_token: token });
-  const res = await fetch(`${BASE}/${path}?${qs}`, { cache: "no-store" });
+async function igGet(creds: Creds, path: string, params: Record<string, string>) {
+  const qs = new URLSearchParams({ ...params, access_token: creds.token });
+  let res: Response;
+  try {
+    res = await fetch(`${creds.base}/${path}?${qs}`, { cache: "no-store" });
+  } catch {
+    throw new IgError("No se pudo conectar con Instagram. Probá de nuevo en un momento.", 502);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok || data?.error) {
     const code = data?.error?.code;
     let msg: string = data?.error?.message || `Error ${res.status} de Instagram`;
-    if (code === 190) msg = "El token de Instagram venció o es inválido. Generá uno nuevo.";
+    if (code === 190)
+      msg = creds.username
+        ? `El acceso de @${creds.username} venció. Desconectala y volvé a conectarla.`
+        : "El token de Instagram venció o es inválido. Generá uno nuevo.";
     else if (code === 4 || code === 17 || code === 32 || code === 613)
       msg = "Instagram limitó las consultas por un rato. Esperá unos minutos y reintentá.";
     throw new IgError(msg, res.status >= 400 && res.status < 600 ? res.status : 502);
@@ -50,8 +59,7 @@ function shortcodeFromPermalink(p?: string) {
 }
 
 /** Busca la publicación (de la cuenta conectada) que corresponde al shortcode */
-export async function findMedia(shortcode: string): Promise<PostInfo> {
-  const { userId } = config();
+export async function findMedia(creds: Creds, shortcode: string): Promise<PostInfo> {
   const fields =
     "id,permalink,caption,comments_count,media_type,media_url,thumbnail_url,timestamp,username";
   let after: string | undefined;
@@ -59,7 +67,7 @@ export async function findMedia(shortcode: string): Promise<PostInfo> {
   for (let page = 0; page < MAX_MEDIA_PAGES; page++) {
     const params: Record<string, string> = { fields, limit: "100" };
     if (after) params.after = after;
-    const data = await igGet(`${userId}/media`, params);
+    const data = await igGet(creds, `${creds.userId}/media`, params);
 
     for (const m of data.data || []) {
       if (shortcodeFromPermalink(m.permalink) === shortcode) {
@@ -79,13 +87,14 @@ export async function findMedia(shortcode: string): Promise<PostInfo> {
     after = data.paging.cursors.after;
   }
   throw new IgError(
-    "No encontré esa publicación en la cuenta conectada. Solo se pueden leer comentarios de publicaciones propias (usá el modo 'Pegar comentarios' para otros casos).",
+    `No encontré esa publicación en la cuenta${creds.username ? ` @${creds.username}` : " conectada"}. Solo se pueden leer comentarios de publicaciones propias: cambiá de cuenta o usá "Pegar comentarios".`,
     404
   );
 }
 
 /** Trae UNA página de comentarios (el cliente va pidiendo páginas hasta terminar) */
 export async function getCommentsPage(
+  creds: Creds,
   mediaId: string,
   after?: string,
   withReplies = true
@@ -96,7 +105,7 @@ export async function getCommentsPage(
   const params: Record<string, string> = { fields, limit: "50" };
   if (after) params.after = after;
 
-  const data = await igGet(`${mediaId}/comments`, params);
+  const data = await igGet(creds, `${mediaId}/comments`, params);
   const comments: IgComment[] = [];
 
   for (const c of data.data || []) {
