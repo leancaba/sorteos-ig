@@ -19,8 +19,8 @@ export const STATE_COOKIE = "sig_oauth_state";
 export const MAX_ACCOUNTS = 5;
 
 function key() {
-  const secret = process.env.SESSION_SECRET || process.env.IG_APP_SECRET;
-  if (!secret) throw new Error("Falta IG_APP_SECRET en las variables de entorno.");
+  const secret = process.env.SESSION_SECRET || process.env.META_APP_SECRET;
+  if (!secret) throw new Error("Falta META_APP_SECRET en las variables de entorno.");
   return crypto.createHash("sha256").update(`sorteos-ig:${secret}`).digest();
 }
 

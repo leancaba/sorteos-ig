@@ -1,11 +1,12 @@
-// Login oficial "Instagram API with Instagram Login" (OAuth).
+// Login "Instagram API with Unified Login" (Facebook Login for Business con configuración).
+// Docs: https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login
 import type { NextRequest } from "next/server";
 
-const VERSION = process.env.IG_API_VERSION || "v23.0";
-export const SCOPES = ["instagram_business_basic", "instagram_business_manage_comments"];
+export const API_VERSION = process.env.IG_API_VERSION || "v27.0";
+const GRAPH = `https://graph.facebook.com/${API_VERSION}`;
 
 export function oauthConfigured() {
-  return Boolean(process.env.IG_APP_ID && process.env.IG_APP_SECRET);
+  return Boolean(process.env.META_APP_ID && process.env.META_APP_SECRET && process.env.META_CONFIG_ID);
 }
 
 /** URL pública de la web (para armar la dirección de retorno del login) */
@@ -20,71 +21,74 @@ export function redirectUri(req: NextRequest) {
   return `${siteOrigin(req)}/api/auth/callback`;
 }
 
-export function authorizeUrl(req: NextRequest, state: string, forceLogin: boolean) {
+export function authorizeUrl(req: NextRequest, state: string, rerequest: boolean) {
   const p = new URLSearchParams({
-    client_id: process.env.IG_APP_ID || "",
+    client_id: process.env.META_APP_ID || "",
     redirect_uri: redirectUri(req),
+    config_id: process.env.META_CONFIG_ID || "",
     response_type: "code",
-    scope: SCOPES.join(","),
+    override_default_response_type: "true",
     state,
-    enable_fb_login: "0",
   });
-  if (forceLogin) {
-    p.set("force_reauth", "true");
-    p.set("force_authentication", "1");
-  }
-  return `https://www.instagram.com/oauth/authorize?${p}`;
+  if (rerequest) p.set("auth_type", "rerequest");
+  return `https://www.facebook.com/${API_VERSION}/dialog/oauth?${p}`;
 }
 
-async function readJson(res: Response) {
+async function graphGet(path: string, params: Record<string, string>) {
+  const res = await fetch(`${GRAPH}/${path}?${new URLSearchParams(params)}`, { cache: "no-store" });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok || data?.error || data?.error_message) {
-    const msg =
-      data?.error_message || data?.error?.message || (typeof data?.error === "string" ? data.error : "") || `Error ${res.status}`;
-    throw new Error(msg);
-  }
+  if (!res.ok || data?.error) throw new Error(data?.error?.message || `Error ${res.status}`);
   return data;
 }
 
-/** code -> token corto (1 h) */
+/** code -> token de usuario del sistema (SUAT) */
 export async function exchangeCode(req: NextRequest, code: string) {
-  const body = new URLSearchParams({
-    client_id: process.env.IG_APP_ID || "",
-    client_secret: process.env.IG_APP_SECRET || "",
-    grant_type: "authorization_code",
-    redirect_uri: redirectUri(req),
+  const base = {
+    client_id: process.env.META_APP_ID || "",
+    client_secret: process.env.META_APP_SECRET || "",
     code,
-  });
-  const data = await readJson(await fetch("https://api.instagram.com/oauth/access_token", { method: "POST", body }));
-  const row = Array.isArray(data?.data) ? data.data[0] : data;
-  if (!row?.access_token) throw new Error("Instagram no devolvió un token.");
-  return row.access_token as string;
-}
-
-/** token corto -> token largo (60 días) */
-export async function toLongLived(shortToken: string) {
-  const p = new URLSearchParams({
-    grant_type: "ig_exchange_token",
-    client_secret: process.env.IG_APP_SECRET || "",
-    access_token: shortToken,
-  });
-  const data = await readJson(await fetch(`https://graph.instagram.com/access_token?${p}`));
-  return { token: data.access_token as string, expiresIn: Number(data.expires_in) || 60 * 24 * 3600 };
-}
-
-/** renueva un token largo por otros 60 días (necesita tener más de 24 h) */
-export async function refreshToken(token: string) {
-  const p = new URLSearchParams({ grant_type: "ig_refresh_token", access_token: token });
-  const data = await readJson(await fetch(`https://graph.instagram.com/refresh_access_token?${p}`));
-  return { token: data.access_token as string, expiresIn: Number(data.expires_in) || 60 * 24 * 3600 };
-}
-
-export async function getProfile(token: string) {
-  const p = new URLSearchParams({ fields: "user_id,username,profile_picture_url", access_token: token });
-  const data = await readJson(await fetch(`https://graph.instagram.com/${VERSION}/me?${p}`));
-  return {
-    id: String(data.user_id || data.id),
-    username: String(data.username || ""),
-    pic: data.profile_picture_url as string | undefined,
   };
+  let data;
+  try {
+    data = await graphGet("oauth/access_token", { ...base, redirect_uri: redirectUri(req) });
+  } catch (e) {
+    // algunas configuraciones no aceptan redirect_uri en el canje: reintento sin él
+    try {
+      data = await graphGet("oauth/access_token", base);
+    } catch {
+      throw e;
+    }
+  }
+  if (!data?.access_token) throw new Error("Meta no devolvió un token.");
+  const expiresIn = Number(data.expires_in) || 0; // 0 = no vence
+  return { token: data.access_token as string, expiresIn };
+}
+
+export type IgAccountInfo = { id: string; username: string; pic?: string };
+
+/** Cuentas de Instagram que se compartieron con la app en el login */
+export async function getAssignedAccounts(token: string): Promise<IgAccountInfo[]> {
+  let rows: { id: string; username?: string; profile_picture_url?: string }[] = [];
+  try {
+    const d = await graphGet("me/assigned_instagram_accounts", {
+      fields: "id,username,profile_picture_url",
+      access_token: token,
+    });
+    rows = d.data || [];
+  } catch {
+    const d = await graphGet("me/assigned_instagram_accounts", { access_token: token });
+    rows = d.data || [];
+  }
+
+  return Promise.all(
+    rows.map(async (r) => {
+      if (r.username) return { id: String(r.id), username: r.username, pic: r.profile_picture_url };
+      try {
+        const u = await graphGet(String(r.id), { fields: "username,profile_picture_url", access_token: token });
+        return { id: String(r.id), username: u.username || String(r.id), pic: u.profile_picture_url };
+      } catch {
+        return { id: String(r.id), username: String(r.id) };
+      }
+    })
+  );
 }

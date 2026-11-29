@@ -301,7 +301,7 @@ export default function Home() {
           sess.oauth ? (
             <div className="connect">
               <h3>Conectá tu cuenta de Instagram</h3>
-              <p>Iniciás sesión en la pantalla oficial de Instagram y listo. La cuenta tiene que ser profesional (Empresa o Creador).</p>
+              <p>Iniciás sesión en la pantalla oficial de Meta (con Instagram o Facebook) y elegís la cuenta. Tiene que ser profesional (Empresa o Creador).</p>
               <ConnectButton />
             </div>
           ) : (
@@ -309,9 +309,9 @@ export default function Home() {
               <div className="rule-label">Falta configurar el login con Instagram</div>
               <ol>
                 <li>
-                  En Vercel → Settings → Environment Variables cargá <code>IG_APP_ID</code> y <code>IG_APP_SECRET</code> (los de “Instagram” en tu app de Meta) y hacé Redeploy.
+                  En Vercel → Settings → Environment Variables cargá <code>META_APP_ID</code>, <code>META_APP_SECRET</code> y <code>META_CONFIG_ID</code> y hacé Redeploy (ver README).
                 </li>
-                <li>En tu app de Meta, en “Configurar el inicio de sesión de Instagram”, pegá esta URL de redireccionamiento:</li>
+                <li>En tu app de Meta → API setup with Unified login → “URL de redirección”, registrá esta URL:</li>
               </ol>
               <div className="copy-row">
                 <code>{sess.redirectUri}</code>

@@ -45,38 +45,42 @@ npm run dev
 
 ## 2. Conectar Instagram (botón "Conectar con Instagram")
 
-La web trae un botón para iniciar sesión con la **pantalla oficial de Instagram**. El acceso se renueva solo y no hay que copiar tokens. Podés conectar hasta 5 cuentas y cambiar entre ellas desde el menú de arriba a la derecha.
+La web usa el login oficial de Meta, **"Instagram API with Unified login"**. Es el único que Meta ofrece a las apps nuevas desde fines de octubre de 2026. Podés entrar con tu usuario de Instagram o de Facebook, elegir una o varias cuentas de Instagram, y el acceso **no vence**.
 
 Requisitos:
-- La cuenta de Instagram tiene que ser **profesional** (Empresa o Creador).
-- Solo se pueden leer comentarios de **publicaciones de la cuenta conectada**. Para otras publicaciones, usá "Pegar comentarios".
+- Las cuentas de Instagram tienen que ser **profesionales** (Empresa o Creador) y estar en tu **portfolio comercial** (Business Manager).
+- Solo se pueden leer comentarios de **publicaciones de las cuentas conectadas**. Para otras publicaciones, usá "Pegar comentarios".
 
 ### Configuración (una sola vez)
 
-1. En **developers.facebook.com → Mis aplicaciones → tu app → Casos de uso**, agregá o personalizá el de **Instagram** ("Administrar mensajes y contenido en Instagram").
-2. En **Permisos**, activá `instagram_business_basic` e `instagram_business_manage_comments`.
-3. Entrá a **Configuración de la API con el inicio de sesión de Instagram**:
-   - Copiá el **ID de la app de Instagram** y la **Clave secreta de la app de Instagram**. Son distintos de los de Facebook.
-   - En **"Configurar el inicio de sesión para empresas"**, pegá esta **URL de redireccionamiento** y guardá:
-     ```
-     https://TU-DOMINIO.vercel.app/api/auth/callback
-     ```
-     La web te muestra la URL exacta para copiar mientras falte configurarla.
-4. En **Vercel → Settings → Environment Variables**, cargá estas dos variables y hacé **Redeploy**:
-   ```
-   IG_APP_ID=<ID de la app de Instagram>
-   IG_APP_SECRET=<clave secreta de la app de Instagram>
-   ```
-5. Mientras la app de Meta esté en **modo desarrollo**, solo pueden conectarse las cuentas que tengan un rol en la app:
-   - Andá a **Roles de la app → Evaluadores de Instagram** y agregá cada cuenta.
-   - Aceptá la invitación desde instagram.com → **Configuración → Apps y sitios web → Invitaciones de evaluador**.
+1. En **developers.facebook.com → tu app → Casos de uso → API de Instagram → Personalizar**, entrá a **API setup with Unified login**.
+2. En **"1. Configura tu aplicación"**, tocá **Crear nueva configuración** y completala así:
+   - **Variación de inicio de sesión:** General.
+   - **Identificador de acceso:** Identificador de acceso de usuario del sistema (SUAT).
+   - **Caducidad:** Nunca.
+   - **Activos:** cuentas de Instagram.
+   - **Permisos:** `instagram_basic` e `instagram_manage_comments`. Son los únicos que necesita la web; si vienen otros agregados, se pueden quitar.
 
-Listo: tocás **Conectar con Instagram**, iniciás sesión y ya podés cargar publicaciones.
+   Guardala y copiá el **ID de configuración**: es `META_CONFIG_ID`.
+3. En la misma página, en **URL de redirección → Registrar una nueva URL de redirección**, agregá:
+   ```
+   https://TU-DOMINIO.vercel.app/api/auth/callback
+   ```
+   Mientras falte configurarla, la web te muestra la URL exacta con un botón para copiarla.
+4. En **Configuración de la app → Básica**, copiá el **Identificador de la app** y la **Clave secreta de la app**. Son los de la app de **Meta/Facebook**, no los de Instagram.
+5. En **Vercel → Settings → Environment Variables**, cargá estas variables y hacé **Redeploy**:
+   ```
+   META_APP_ID=<Identificador de la app>          (modo normal)
+   META_APP_SECRET=<Clave secreta de la app>      (modo secreto)
+   META_CONFIG_ID=<ID de la configuración>        (modo normal)
+   ```
+
+Listo: tocás **Conectar con Instagram**, iniciás sesión, elegís las cuentas y ya podés cargar publicaciones.
 
 ### Cómo funciona por dentro
 
 - El token de cada cuenta se guarda **cifrado** en una cookie de tu navegador. Nadie más que vos lo puede usar, ni siquiera otra persona que entre a la web.
-- Cada vez que abrís la web, los tokens con más de 7 días se renuevan solos por otros 60.
+- Si un acceso deja de funcionar (por ejemplo, si quitás la app desde la configuración del negocio), tocá "Salir" en esa cuenta y volvé a conectarla.
 
 ### Alternativa sin botón (token fijo)
 
@@ -99,9 +103,9 @@ app/page.tsx              interfaz
 app/api/media/route.ts    busca la publicación a partir del link
 app/api/comments/route.ts trae una página de comentarios (el navegador pide todas)
 app/api/auth/*            login con Instagram (inicio y retorno)
-app/api/session/route.ts  cuentas conectadas, cambio de cuenta, salir, renovación de tokens
+app/api/session/route.ts  cuentas conectadas, cambio de cuenta, salir
 lib/instagram.ts          llamadas a la API de Meta (solo en el servidor, el token no se expone)
-lib/igauth.ts             login con Instagram y renovación de tokens
+lib/igauth.ts             login con Meta (Unified login)
 lib/session.ts            cookie cifrada con las cuentas conectadas
 components/account.tsx    botón de conexión y menú de cuentas
 lib/rules.ts              filtros, sorteo y parseo de links y del modo manual

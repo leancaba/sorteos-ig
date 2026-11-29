@@ -1,40 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { oauthConfigured, redirectUri, refreshToken } from "@/lib/igauth";
+import { oauthConfigured, redirectUri } from "@/lib/igauth";
 import { publicAccounts, readSession, writeSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-const DAY = 24 * 3600 * 1000;
-
-/** Estado de la conexión. De paso renueva los tokens que tengan más de 7 días. */
+/** Estado de la conexión */
 export async function GET(req: NextRequest) {
   const session = readSession(req);
-  let changed = false;
-
-  await Promise.all(
-    session.accounts.map(async (a) => {
-      if (Date.now() - a.ref < 7 * DAY) return;
-      try {
-        const r = await refreshToken(a.token);
-        a.token = r.token;
-        a.exp = Date.now() + r.expiresIn * 1000;
-        a.ref = Date.now();
-        changed = true;
-      } catch {
-        /* si falla, se reintenta en la próxima visita */
-      }
-    })
-  );
-
-  const res = NextResponse.json({
+  return NextResponse.json({
     oauth: oauthConfigured(),
     envToken: Boolean(process.env.IG_ACCESS_TOKEN),
     redirectUri: redirectUri(req),
     accounts: publicAccounts(session),
     active: session.active ?? null,
   });
-  if (changed) writeSession(res, session);
-  return res;
 }
 
 /** { action: "switch" | "logout", id } */

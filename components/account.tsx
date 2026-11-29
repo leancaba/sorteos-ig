@@ -96,9 +96,7 @@ export function AccountMenu({
           {canConnect && accounts.length < 5 && (
             <div className="acc-foot">
               <ConnectButton add className="btn btn-ghost btn-block" />
-              <p className="acc-tip">
-                Para sumar otra cuenta, cerrá sesión de la cuenta actual en instagram.com si Instagram te reconecta a la misma.
-              </p>
+              <p className="acc-tip">En la pantalla de Meta podés marcar varias cuentas de Instagram a la vez.</p>
             </div>
           )}
         </div>

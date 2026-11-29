@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { activeAccount, readSession } from "./session";
 import type { IgComment, PostInfo } from "./types";
 
-const VERSION = process.env.IG_API_VERSION || "v23.0";
+const VERSION = process.env.IG_API_VERSION || "v27.0";
 const MAX_MEDIA_PAGES = 60; // 60 x 100 = hasta 6000 publicaciones recorridas
 
 export class IgError extends Error {
@@ -20,7 +20,7 @@ export type Creds = { token: string; base: string; userId: string; username?: st
 export function getCreds(req: NextRequest): Creds {
   const acc = activeAccount(readSession(req));
   if (acc) {
-    return { token: acc.token, base: `https://graph.instagram.com/${VERSION}`, userId: "me", username: acc.username };
+    return { token: acc.token, base: `https://graph.facebook.com/${VERSION}`, userId: acc.id, username: acc.username };
   }
   if (process.env.IG_ACCESS_TOKEN) {
     const host = (process.env.IG_GRAPH_HOST || "graph.facebook.com").replace(/^https?:\/\//, "");
@@ -45,7 +45,7 @@ async function igGet(creds: Creds, path: string, params: Record<string, string>)
     let msg: string = data?.error?.message || `Error ${res.status} de Instagram`;
     if (code === 190)
       msg = creds.username
-        ? `El acceso de @${creds.username} venció. Desconectala y volvé a conectarla.`
+        ? `El acceso de @${creds.username} ya no es válido. Tocá "Salir" en esa cuenta y volvé a conectarla.`
         : "El token de Instagram venció o es inválido. Generá uno nuevo.";
     else if (code === 4 || code === 17 || code === 32 || code === 613)
       msg = "Instagram limitó las consultas por un rato. Esperá unos minutos y reintentá.";
